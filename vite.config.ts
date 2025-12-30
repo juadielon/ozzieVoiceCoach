@@ -5,14 +5,23 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   return {
     plugins: [react()],
-    define: {
-      'process.env.API_KEY': JSON.stringify(env.API_KEY || process.env.API_KEY),
-    },
-    envPrefix: ['VITE_', 'API_', 'GEMINI_'],
+    define: {},
     server: {
       port: 5173,
       host: true,
       strictPort: true,
+      proxy: {
+        '/local-ai': {
+          target: 'http://local-ai:8080',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/local-ai/, ''),
+        },
+        '/melo-tts': {
+          target: 'http://melo-tts:8080',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/melo-tts/, ''),
+        },
+      },
     }
   };
 });

@@ -1,0 +1,9 @@
+name: whisper-1
+backend: whisper
+parameters:
+  model: ggml-base.en.bin
+  threads: 2
+
+download_files:
+  - filename: ggml-base.en.bin
+    uri: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"

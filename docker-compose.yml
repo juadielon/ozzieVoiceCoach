@@ -6,5 +6,58 @@ services:
     volumes:
       - .:/app
       - /app/node_modules
-    env_file:
-      - .env
+
+    depends_on:
+      - local-ai
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 512M
+
+  local-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile.localai
+    user: "1000:1000"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/readyz" ]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+    ports:
+      - "8080:8080"
+    environment:
+      - MODELS_PATH=/models
+      - DEBUG=true
+      - CORS=true
+      - CORS_ALLOW_ORIGINS=*
+      - ALLOW_ORIGINS=*
+      - OMP_NUM_THREADS=4
+      - MKL_NUM_THREADS=4
+      - CONTEXT_SIZE=2048
+      - BATCH_SIZE=128
+    # Volume mount removed as models are baked into the image
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+        reservations:
+          memory: 3G
+
+  melo-tts:
+    image: timhagel/melotts-api-server:latest
+    ports:
+      - "8081:8080"
+    environment:
+      - DEBUG=true
+      - DEFAULT_SPEED=1.0
+      - OMP_NUM_THREADS=2
+      - MKL_NUM_THREADS=2
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+        reservations:
+          memory: 2G

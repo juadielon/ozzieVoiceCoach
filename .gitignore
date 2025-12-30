@@ -26,3 +26,8 @@ pnpm-debug.log*
 
 # Verification & Tests
 coverage
+
+# Models & Artifacts
+models/*
+!models/*.yaml
+*.wav

@@ -1,7 +1,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { COACH_VOICES } from '../constants';
-import { createLiveSession, decode, decodeAudioData, createPcmBlob } from '../geminiService';
+import * as localAi from '../localAiService';
 import { PracticeResult, CoachVoice } from '../types';
 import ScoreDisplay from './ScoreDisplay';
 import AudioVisualizer from './AudioVisualizer';
@@ -29,50 +29,28 @@ const PracticeZone: React.FC<PracticeZoneProps> = ({ onNewResult }) => {
   const [currentCoachPara, setCurrentCoachPara] = useState("");
   const [currentUserPara, setCurrentUserPara] = useState("");
 
-  const coachTranscriptionRef = useRef("");
-  const userTranscriptionRef = useRef("");
-  const transcriptContainerRef = useRef<HTMLDivElement>(null);
+  const [referencePhrase, setReferencePhrase] = useState("G'day mate, how's it going?");
+  const [isRecording, setIsRecording] = useState(false);
 
-  const currentSessionPromiseRef = useRef<Promise<any> | null>(null);
-  const inputCtxRef = useRef<AudioContext | null>(null);
-  const outputCtxRef = useRef<AudioContext | null>(null);
-  const nextStartTimeRef = useRef<number>(0);
-  const sourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const transcriptContainerRef = useRef<HTMLDivElement>(null);
 
   const cleanup = () => {
     setConnectionStatus('idle');
-    if (processorRef.current) {
-      try { processorRef.current.disconnect(); } catch (e) { }
-      processorRef.current = null;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
     }
-    if (inputCtxRef.current) {
-      inputCtxRef.current.close().catch(() => { });
-      inputCtxRef.current = null;
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => { });
+      audioCtxRef.current = null;
     }
-    if (outputCtxRef.current) {
-      outputCtxRef.current.close().catch(() => { });
-      outputCtxRef.current = null;
-    }
-    sourcesRef.current.forEach(s => { try { s.stop(); } catch (e) { } });
-    sourcesRef.current.clear();
-
-    if (currentSessionPromiseRef.current) {
-      currentSessionPromiseRef.current.then(session => {
-        try { session.close(); } catch (e) { }
-      }).catch(() => { });
-      currentSessionPromiseRef.current = null;
-    }
-
     setIsSessionActive(false);
     setIsCoachTalking(false);
     setIsUserSpeaking(false);
+    setIsRecording(false);
     setUserVolume(0);
-    nextStartTimeRef.current = 0;
-    setCurrentCoachPara("");
-    setCurrentUserPara("");
-    coachTranscriptionRef.current = "";
-    userTranscriptionRef.current = "";
   };
 
   useEffect(() => {
@@ -85,8 +63,60 @@ const PracticeZone: React.FC<PracticeZoneProps> = ({ onNewResult }) => {
     return () => cleanup();
   }, []);
 
+  const playAudio = async (arrayBuffer: ArrayBuffer) => {
+    console.log(`[PracticeZone] playAudio called with ${arrayBuffer.byteLength} bytes`);
+    if (!audioCtxRef.current) {
+      console.log("[PracticeZone] Creating new AudioContext inside playAudio (fallback)");
+      audioCtxRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+    }
+    const ctx = audioCtxRef.current;
+    console.log(`[PracticeZone] AudioContext state: ${ctx.state}`);
+
+    try {
+      if (ctx.state === 'suspended') {
+        console.log("[PracticeZone] AudioContext suspended, attempting resume...");
+        await ctx.resume();
+        console.log(`[PracticeZone] AudioContext resumed, new state: ${ctx.state}`);
+      }
+
+      console.log("[PracticeZone] Decoding audio data...");
+      const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+      console.log(`[PracticeZone] Audio decoded. Duration: ${audioBuffer.duration}s, Channels: ${audioBuffer.numberOfChannels}`);
+
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(ctx.destination);
+
+      setIsCoachTalking(true);
+      console.log("[PracticeZone] Starting playback...");
+      source.start(0);
+
+      source.onended = () => {
+        console.log("[PracticeZone] Playback ended");
+        setIsCoachTalking(false);
+      };
+    } catch (e) {
+      console.error("[PracticeZone] Audio decoding/playback failed", e);
+      throw new Error("Unable to decode the coach's voice. Try refreshing the page.");
+    }
+  };
+
   const startAssistant = async () => {
     cleanup();
+
+    // Initialize AudioContext IMMEDIATELY to capture user gesture
+    // This prevents Autoplay Policy blocking after the long async delay
+    if (!audioCtxRef.current) {
+      audioCtxRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      try {
+        await audioCtxRef.current.resume();
+      } catch (e) {
+        console.error("Failed to resume AudioContext on click:", e);
+      }
+    }
+
     setErrorMessage(null);
     setIsSessionActive(true);
     setConnectionStatus('connecting');
@@ -94,147 +124,119 @@ const PracticeZone: React.FC<PracticeZoneProps> = ({ onNewResult }) => {
     setLastResult(null);
 
     try {
-      const apiKey = import.meta.env.VITE_API_KEY || import.meta.env.API_KEY || import.meta.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GEMINI_API_KEY;
-      if (!apiKey || apiKey === 'undefined') {
-        throw new Error("Gemini API Key is missing. Check your project configuration.");
-      }
+      // Check if LocalAI is ready
+      const health = await fetch('/local-ai/readyz');
+      if (!health.ok) throw new Error("LocalAI is not ready. Please wait for models to load.");
 
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
-      const outputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
+      setConnectionStatus('ready');
 
-      await inputCtx.resume();
-      await outputCtx.resume();
-
-      inputCtxRef.current = inputCtx;
-      outputCtxRef.current = outputCtx;
-
-      const sessionPromise = createLiveSession(apiKey, selectedVoice.voice, {
-        onopen: () => {
-          setConnectionStatus('ready');
-
-          sessionPromise.then(session => {
-            const nudge = new Float32Array(8000).fill(0);
-            session.sendRealtimeInput({ media: createPcmBlob(nudge) });
-
-            const source = inputCtx.createMediaStreamSource(stream);
-            const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-            processorRef.current = processor;
-
-            processor.onaudioprocess = (audioProcessingEvent) => {
-              const inputData = audioProcessingEvent.inputBuffer.getChannelData(0);
-
-              let sum = 0;
-              for (let i = 0; i < inputData.length; i++) sum += inputData[i] * inputData[i];
-              const rms = Math.sqrt(sum / inputData.length);
-              setIsUserSpeaking(rms > 0.012);
-              setUserVolume(rms);
-
-              const pcmBlob = createPcmBlob(inputData);
-              sessionPromise.then((s) => {
-                try {
-                  s.sendRealtimeInput({ media: pcmBlob });
-                } catch (err) { }
-              });
-            };
-
-            source.connect(processor);
-            processor.connect(inputCtx.destination);
-          });
-        },
-        onmessage: async (msg: any) => {
-          const audioBase64 = msg.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
-          if (audioBase64 && outputCtxRef.current) {
-            setIsCoachTalking(true);
-
-            if (userTranscriptionRef.current.trim()) {
-              const text = userTranscriptionRef.current.trim();
-              setHistory(prev => [...prev, { role: 'user', text }]);
-              userTranscriptionRef.current = "";
-              setCurrentUserPara("");
-            }
-
-            const ctx = outputCtxRef.current;
-            const data = decode(audioBase64);
-            const buffer = await decodeAudioData(data, ctx, 24000, 1);
-            const source = ctx.createBufferSource();
-            source.buffer = buffer;
-            source.connect(ctx.destination);
-
-            const startAt = Math.max(nextStartTimeRef.current, ctx.currentTime);
-            source.start(startAt);
-            nextStartTimeRef.current = startAt + buffer.duration;
-            sourcesRef.current.add(source);
-
-            source.onended = () => {
-              sourcesRef.current.delete(source);
-              if (sourcesRef.current.size === 0) setIsCoachTalking(false);
-            };
-          }
-
-          if (msg.serverContent?.inputTranscription?.text) {
-            userTranscriptionRef.current += (userTranscriptionRef.current ? " " : "") + msg.serverContent.inputTranscription.text;
-            setCurrentUserPara(userTranscriptionRef.current);
-          }
-          if (msg.serverContent?.outputTranscription?.text) {
-            coachTranscriptionRef.current += (coachTranscriptionRef.current ? " " : "") + msg.serverContent.outputTranscription.text;
-            setCurrentCoachPara(coachTranscriptionRef.current);
-          }
-
-          if (msg.serverContent?.turnComplete) {
-            if (coachTranscriptionRef.current.trim()) {
-              const text = coachTranscriptionRef.current.trim();
-              setHistory(prev => [...prev, { role: 'coach', text }]);
-              coachTranscriptionRef.current = "";
-              setCurrentCoachPara("");
-            }
-          }
-
-          if (msg.toolCall) {
-            for (const fc of msg.toolCall.functionCalls) {
-              if (fc.name === 'report_pronunciation_metrics') {
-                const result: PracticeResult = { id: crypto.randomUUID(), timestamp: Date.now(), ...fc.args };
-                setLastResult(result);
-                onNewResult(result);
-
-                sessionPromise.then(s => {
-                  try {
-                    s.sendToolResponse({
-                      functionResponses: { id: fc.id, name: fc.name, response: { result: "ok" } }
-                    });
-                  } catch (e) { }
-                });
-              }
-            }
-          }
-
-          if (msg.serverContent?.interrupted) {
-            sourcesRef.current.forEach(s => { try { s.stop(); } catch (e) { } });
-            sourcesRef.current.clear();
-            setIsCoachTalking(false);
-            nextStartTimeRef.current = 0;
-            if (coachTranscriptionRef.current.trim()) {
-              setHistory(prev => [...prev, { role: 'coach', text: coachTranscriptionRef.current + " (interrupted)" }]);
-            }
-            coachTranscriptionRef.current = "";
-            setCurrentCoachPara("");
-          }
-        },
-        onclose: () => {
-          cleanup();
-        },
-        onerror: (e: any) => {
-          setErrorMessage("Network error. Your connection dropped or the API quota was exceeded.");
-          cleanup();
-        }
-      });
-
-      currentSessionPromiseRef.current = sessionPromise;
+      const welcomeText = `G'day! I'm ${selectedVoice.name}, your professional Australian coach. Let's start with a simple phrase: "G'day mate, how's it going?"`;
+      // Fetch audio FIRST
+      const audio = await localAi.speakText(welcomeText, selectedVoice.id);
+      // Then show text and play
+      setHistory([{ role: 'coach', text: welcomeText }]);
+      await playAudio(audio);
 
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Connection failed.");
+      console.error("Session start failed:", err);
+      const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : JSON.stringify(err);
+      setErrorMessage(msg);
       setIsSessionActive(false);
       setConnectionStatus('idle');
+    }
+  };
+
+  const startRecording = async () => {
+    if (!window.isSecureContext) {
+      setErrorMessage("Microphone access requires a secure context (localhost or HTTPS). If you are accessing this over the network, please use localhost or set up an SSL proxy.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = mediaRecorder;
+      audioChunksRef.current = [];
+
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) audioChunksRef.current.push(event.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
+        await processAudio(audioBlob);
+      };
+
+      mediaRecorder.start();
+      setIsRecording(true);
+      setIsUserSpeaking(true);
+    } catch (err) {
+      setErrorMessage("Microphone access denied.");
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+      setIsUserSpeaking(false);
+    }
+  };
+
+  const processAudio = async (blob: Blob) => {
+    setConnectionStatus('connecting');
+    try {
+      const userText = await localAi.transcribeAudio(blob);
+      if (!userText.trim()) throw new Error("I couldn't hear you. Please try again.");
+
+      console.log("[PracticeZone] User transcribed text:", userText);
+      setHistory(prev => [...prev, { role: 'user', text: userText }]);
+
+      console.log("[PracticeZone] Requesting coach response...");
+      const result = await localAi.getCoachResponse(userText, referencePhrase);
+      console.log("[PracticeZone] Coach response received:", result);
+      setLastResult({ id: crypto.randomUUID(), timestamp: Date.now(), ...result });
+      onNewResult({ id: crypto.randomUUID(), timestamp: Date.now(), ...result });
+
+      // Fetch audio FIRST
+      const audio = await localAi.speakText(result.generalFeedback, selectedVoice.id);
+      // Then show text and play
+      setHistory(prev => [...prev, { role: 'coach', text: result.generalFeedback }]);
+      await playAudio(audio);
+
+      // If they did well, maybe change the phrase?
+      if (result.accuracyScore > 90) {
+        // Logically we could update referencePhrase here if we want evolution
+      }
+
+    } catch (err) {
+      console.error("Processing failed:", err);
+      const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : JSON.stringify(err);
+      setErrorMessage(msg);
+    } finally {
+      setConnectionStatus('ready');
+    }
+  };
+
+  const testAudio = () => {
+    try {
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') ctx.resume();
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.setValueAtTime(440, ctx.currentTime);
+      gain.gain.setValueAtTime(0.1, ctx.currentTime);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.5);
+      console.log("[PracticeZone] Test beep played");
+    } catch (e) {
+      console.error("[PracticeZone] Test audio failed", e);
+      setErrorMessage("System audio check failed. Please check your speaker settings.");
     }
   };
 
@@ -242,6 +244,12 @@ const PracticeZone: React.FC<PracticeZoneProps> = ({ onNewResult }) => {
     <div className="max-w-7xl mx-auto px-6">
       {!isSessionActive ? (
         <div className="space-y-16 py-10">
+          <div className="flex justify-end">
+            <button onClick={testAudio} className="text-sm font-bold text-slate-400 hover:text-indigo-500 flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+              Test System Audio
+            </button>
+          </div>
           <div className="flex flex-col md:flex-row items-center justify-center gap-16">
             {COACH_VOICES.map((v) => (
               <button
@@ -296,12 +304,9 @@ const PracticeZone: React.FC<PracticeZoneProps> = ({ onNewResult }) => {
                 <div className={`flex items-center gap-5 backdrop-blur-3xl px-10 py-4 rounded-full border transition-all duration-500 ${connectionStatus === 'ready' ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-white/5 border-white/10'}`}>
                   <div className={`w-3 h-3 rounded-full ${connectionStatus === 'ready' ? 'bg-emerald-400 shadow-[0_0_15px_rgba(52,211,153,0.5)] animate-pulse' : 'bg-amber-400 animate-ping'}`}></div>
                   <span className="text-white font-black text-xs uppercase tracking-[0.3em]">
-                    {connectionStatus === 'connecting' ? 'Establishing Secure Link...' : connectionStatus === 'ready' && isCoachTalking ? `${selectedVoice.name} is speaking` : isUserSpeaking ? 'Coach is listening' : 'Link Established - Coach Ready'}
+                    {connectionStatus === 'connecting' ? 'Processing...' : isRecording ? 'Recording your voice...' : isCoachTalking ? `${selectedVoice.name} is speaking` : 'Coach is Ready'}
                   </span>
                 </div>
-                {connectionStatus === 'ready' && history.length === 0 && !currentCoachPara && (
-                  <div className="text-emerald-400 text-[10px] font-black uppercase tracking-widest animate-bounce">Connection Secure • Voice Link Active</div>
-                )}
               </div>
 
               <div className="relative">
@@ -351,8 +356,27 @@ const PracticeZone: React.FC<PracticeZoneProps> = ({ onNewResult }) => {
               </div>
             </div>
 
-            <div className="relative z-10 flex flex-col items-center pt-8">
-              <button onClick={cleanup} className="px-14 py-5 bg-rose-500 hover:bg-rose-600 text-white font-black text-xl rounded-full shadow-2xl active:scale-95 transition-all">
+            <div className="relative z-10 flex flex-col items-center pt-8 gap-6">
+              {!isRecording ? (
+                <button
+                  disabled={connectionStatus === 'connecting' || isCoachTalking}
+                  onClick={startRecording}
+                  className="px-14 py-5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-700 text-white font-black text-xl rounded-full shadow-2xl active:scale-95 transition-all flex items-center gap-4"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
+                  Tap to Speak
+                </button>
+              ) : (
+                <button
+                  onClick={stopRecording}
+                  className="px-14 py-5 bg-emerald-500 hover:bg-emerald-600 text-white font-black text-xl rounded-full shadow-2xl active:scale-95 transition-all flex items-center gap-4 animate-pulse"
+                >
+                  <div className="w-3 h-3 bg-white rounded-full"></div>
+                  Finished Speaking
+                </button>
+              )}
+
+              <button onClick={cleanup} className="text-slate-500 hover:text-white font-bold text-sm underline underline-offset-4">
                 End Session
               </button>
             </div>

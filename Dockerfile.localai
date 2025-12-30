@@ -1,0 +1,26 @@
+FROM localai/localai:latest-cpu
+
+# Switch to root to ensure we can write to /models
+USER root
+
+# Create models directory ensuring it exists
+RUN mkdir -p /models
+
+# Download Llama 3.2 3B Instruct
+RUN curl -L -o /models/Llama-3.2-3B-Instruct.Q4_K_M.gguf "https://huggingface.co/lmstudio-community/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+
+# Download Whisper Base English
+RUN curl -L -o /models/ggml-base.en.bin "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
+
+# Copy configuration files from the build context (files must be in ./models/ locally)
+COPY models/llama3.yaml /models/llama3.yaml
+COPY models/whisper.yaml /models/whisper.yaml
+
+# Create/Configure the gallery/models list to prevent re-downloading attempts if LocalAI tries to
+# This is optional but good practice. For now, permissions are the most important.
+
+# Fix permissions for the default user (usually 1000 in LocalAI images)
+RUN chown -R 1000:1000 /models
+
+# Switch back to default user
+USER 1000
