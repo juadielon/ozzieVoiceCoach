@@ -5,7 +5,7 @@ Master the professional Australian accent with real-time AI feedback. This app u
 ## Features
 - **Phrase Suggestions:** Curated phrases for greeting, travel, and general conversation.
 - **Real-time Recording:** Clean listening UI with waveform visualisation.
-- **Accent Analysis:** Detailed phonetic feedback and word-level comparison using **Llama 3**.
+- **Accent Analysis:** Detailed phonetic feedback and word-level comparison using **Phi-3.5**.
 - **Local TTS:** High-quality Australian text-to-speech using **MeloTTS** (with Sidecar capability).
 - **Progress Tracking:** History charts showing your improvement over time.
 - **Privacy First:** All processing happens locally on your machine.
@@ -21,7 +21,7 @@ The project is built using a modern, containerized stack:
   - **Vite:** Next-generation frontend tooling that offers a lightning-fast development server with Hot Module Replacement (HMR). It bundles the application for production, optimising assets for performance.
 
 - **Backend Services:**
-  - **LocalAI:** A drop-in replacement for OpenAI API, running the **Llama 3 8B Instruct** (`Llama-3.2-3B-Instruct.Q4_K_M.gguf`) model for linguistic analysis.
+  - **LocalAI:** A drop-in replacement for OpenAI API, running the **Phi-3.5 Mini** (`Phi-3.5-mini-instruct-Q4_K_M.gguf`) model for linguistic analysis.
   - **MeloTTS:** A high-quality Text-to-Speech service focusing on the Australian (`EN-AU`) accent.
   - **Whisper:** Uses `ggml-base.en.bin` for speech-to-text transcription.
 
@@ -49,7 +49,7 @@ Understanding how the services talk to each other during a practice session:
 ### 3. Coach Feedback (LLM Analysis)
 1.  **React App** constructs a prompt with the user's transcription and the reference phrase.
 2.  **Prompt** is sent to `LocalAI`'s `/v1/chat/completions` endpoint.
-3.  **LocalAI** runs the **Llama 3** model to analyse the pronunciation and grammar.
+3.  **LocalAI** runs the **Phi-3.5** model to analyse the pronunciation and grammar.
 4.  **JSON Response** is generated containing accuracy scores and specific feedback.
 5.  **React App** displays the score and triggers the "Coach Speaks" flow again to read the feedback aloud.
 

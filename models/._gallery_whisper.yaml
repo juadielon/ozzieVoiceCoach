@@ -1,0 +1,19 @@
+description: ""
+icon: ""
+license: ""
+urls: []
+name: whisper
+config_file: |
+    parameters:
+        model: ggml-whisper-base.bin
+        language: en
+    name: whisper
+    backend: whisper
+    known_usecases:
+        - FLAG_TRANSCRIPT
+    download_files:
+        - filename: ggml-whisper-base.bin
+          sha256: 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
+          uri: huggingface://ggerganov/whisper.cpp/ggml-base.bin
+files: []
+prompt_templates: []

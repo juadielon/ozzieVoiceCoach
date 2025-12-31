@@ -12,15 +12,18 @@ export interface LocalAiResponse {
     }[];
 }
 
-const LOCAL_AI_BASE_URL = '/local-ai/v1';
-const TTS_BASE_URL = '/melo-tts'; // Proxied to Sidecar MeloTTS
+const LOCAL_AI_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080';
+const TTS_BASE_URL = import.meta.env.VITE_TTS_URL || 'http://localhost:8081';
+console.log('[LocalAI Service] LOCAL_AI_BASE_URL:', LOCAL_AI_BASE_URL);
+console.log('[LocalAI Service] TTS_BASE_URL:', TTS_BASE_URL);
+
 
 export async function transcribeAudio(audioBlob: Blob): Promise<string> {
     const formData = new FormData();
     formData.append('file', audioBlob, 'audio.wav');
-    formData.append('model', 'whisper-1');
+    formData.append('model', 'whisper');
 
-    const response = await fetch(`${LOCAL_AI_BASE_URL}/audio/transcriptions`, {
+    const response = await fetch(`${LOCAL_AI_BASE_URL}/v1/audio/transcriptions`, {
         method: 'POST',
         body: formData,
     });
@@ -63,11 +66,11 @@ export async function getCoachResponse(userText: string, referenceText: string):
     }
   `;
 
-    const response = await fetch(`${LOCAL_AI_BASE_URL}/chat/completions`, {
+    const response = await fetch(`${LOCAL_AI_BASE_URL}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-            model: 'llama-3-8b-instruct',
+            model: 'phi-3.5-mini',
             messages: [
                 { role: 'system', content: systemInstruction },
                 { role: 'user', content: `Reference phrase: "${referenceText}". User spoke: "${userText}". Analyze and return metrics.` }
@@ -148,24 +151,40 @@ export async function speakText(text: string, voiceId: string): Promise<ArrayBuf
     const speakerId = 'EN-AU';
     const processedText = preProcessText(text);
 
-    const response = await fetch(`${TTS_BASE_URL}/convert/tts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            text: processedText,
-            speaker_id: speakerId,
-            language: 'EN',
-            speed: 1.0
-        }),
-    });
+    const url = `${TTS_BASE_URL}/convert/tts`;
 
-    if (!response.ok) {
-        const err = await response.json().catch(() => ({ error: { message: 'Speech generation failed' } }));
-        const message = err.error?.message || err.error || 'Speech generation failed';
-        throw new Error(message);
+    const payload = {
+        text: processedText,
+        speed: 1.0,
+        language: 'EN',
+        speaker_id: speakerId
+    };
+
+    console.log('[TTS Debug] URL:', url);
+    console.log('[TTS Debug] Payload:', payload);
+    console.log('[TTS Debug] Base URL:', TTS_BASE_URL);
+
+    try {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+
+        console.log('[TTS Debug] Response status:', response.status);
+        console.log('[TTS Debug] Response headers:', Object.fromEntries(response.headers));
+
+        if (!response.ok) {
+            const text = await response.text();
+            console.error('[TTS Debug] Error response:', text);
+            throw new Error(`TTS Error: ${response.status} - ${text}`);
+        }
+
+        const buffer = await response.arrayBuffer();
+        console.log(`[TTS Debug] Success! Received ${buffer.byteLength} bytes`);
+        return buffer;
+    } catch (error) {
+        console.error('[TTS Debug] Error during TTS:', error);
+        throw error;
     }
-
-    const buffer = await response.arrayBuffer();
-    console.log(`[LocalAI Service] TTS Response received. Size: ${buffer.byteLength} bytes`);
-    return buffer;
 }

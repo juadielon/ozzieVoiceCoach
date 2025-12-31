@@ -1,0 +1,8 @@
+backend: llama-cpp
+download_files:
+    - filename: Phi-3.5-mini-instruct-Q4_K_M.gguf
+      sha256: e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5
+      uri: huggingface://bartowski/Phi-3.5-mini-instruct-GGUF/Phi-3.5-mini-instruct-Q4_K_M.gguf
+name: phi-3.5-mini
+parameters:
+    model: Phi-3.5-mini-instruct-Q4_K_M.gguf

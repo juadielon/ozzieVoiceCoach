@@ -1,26 +1,50 @@
-FROM localai/localai:latest-cpu
+FROM localai/localai:latest-aio-cpu
 
-# Switch to root to ensure we can write to /models
+# Switch to root for setup
 USER root
 
-# Create models directory ensuring it exists
+# Create and fix permissions for /backends (LOCAL-AI's internal directory)
+RUN mkdir -p /backends && \
+    chown -R 1000:1000 /backends && \
+    chmod -R 755 /backends
+
+# Create models directory if it doesn't exist
 RUN mkdir -p /models
 
-# Download Llama 3.2 3B Instruct
-RUN curl -L -o /models/Llama-3.2-3B-Instruct.Q4_K_M.gguf "https://huggingface.co/lmstudio-community/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+# Copy everything from host models directory
+COPY models/ /models/
 
-# Download Whisper Base English
-RUN curl -L -o /models/ggml-base.en.bin "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
+# Download Phi-3.5-mini only if it doesn't exist
+RUN test -f /models/Phi-3.5-mini-instruct-Q4_K_M.gguf || \
+    (curl -L -C - --max-time 900 \
+    -o /models/Phi-3.5-mini-instruct-Q4_K_M.gguf \
+    "https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/main/Phi-3.5-mini-instruct-Q4_K_M.gguf" && \
+    echo "e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5 /models/Phi-3.5-mini-instruct-Q4_K_M.gguf" | sha256sum -c -)
 
-# Copy configuration files from the build context (files must be in ./models/ locally)
-COPY models/llama3.yaml /models/llama3.yaml
-COPY models/whisper.yaml /models/whisper.yaml
+# Download Whisper Base English only if it doesn't exist
+RUN test -f /models/ggml-whisper-base.bin || \
+    (curl -L -C - --max-time 600 \
+    -o /models/ggml-whisper-base.bin \
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" && \
+    echo "0ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe /models/ggml-whisper-base.bin" | sha256sum -c -)
 
-# Create/Configure the gallery/models list to prevent re-downloading attempts if LocalAI tries to
-# This is optional but good practice. For now, permissions are the most important.
+# Fix permissions for default LocalAI user (1000:1000)
+RUN chown -R 1000:1000 /models && \
+    chmod -R 755 /models && \
+    find /models -type f \( -name "*.gguf" -o -name "*.bin" -o -name "*.yaml" \) -exec chmod 644 {} \;
 
-# Fix permissions for the default user (usually 1000 in LocalAI images)
-RUN chown -R 1000:1000 /models
-
-# Switch back to default user
+# Switch back to non-root user
 USER 1000
+
+# Set environment variables for Local-AI
+# MODELS: comma-separated list of model YAML files to load (from /models/)
+# PROFILE: cpu, gpu-8g, or intel
+ENV MODELS="/models/phi-3.5-mini.yaml,/models/whisper.yaml"
+ENV PROFILE="cpu"
+
+# Expose LocalAI API port
+EXPOSE 8080
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:8080/readyz || exit 1

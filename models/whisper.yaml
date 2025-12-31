@@ -1,9 +1,11 @@
-name: whisper-1
 backend: whisper
-parameters:
-  model: ggml-base.en.bin
-  threads: 2
-
 download_files:
-  - filename: ggml-base.en.bin
-    uri: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
+    - filename: ggml-whisper-base.bin
+      sha256: 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
+      uri: huggingface://ggerganov/whisper.cpp/ggml-base.bin
+known_usecases:
+    - FLAG_TRANSCRIPT
+name: whisper
+parameters:
+    language: en
+    model: ggml-whisper-base.bin

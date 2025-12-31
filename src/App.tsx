@@ -44,8 +44,8 @@ const App: React.FC = () => {
             <button
               onClick={() => setActiveTab('practice')}
               className={`px-8 py-2.5 rounded-2xl text-sm font-extrabold transition-all duration-300 ${activeTab === 'practice'
-                  ? 'bg-white shadow-xl shadow-slate-200 text-sky-600 translate-y-[-1px]'
-                  : 'text-slate-500 hover:text-slate-900'
+                ? 'bg-white shadow-xl shadow-slate-200 text-sky-600 translate-y-[-1px]'
+                : 'text-slate-500 hover:text-slate-900'
                 }`}
             >
               Practice
@@ -53,8 +53,8 @@ const App: React.FC = () => {
             <button
               onClick={() => setActiveTab('history')}
               className={`px-8 py-2.5 rounded-2xl text-sm font-extrabold transition-all duration-300 ${activeTab === 'history'
-                  ? 'bg-white shadow-xl shadow-slate-200 text-sky-600 translate-y-[-1px]'
-                  : 'text-slate-500 hover:text-slate-900'
+                ? 'bg-white shadow-xl shadow-slate-200 text-sky-600 translate-y-[-1px]'
+                : 'text-slate-500 hover:text-slate-900'
                 }`}
             >
               Progress
@@ -82,7 +82,7 @@ const App: React.FC = () => {
       </main>
 
       <footer className="max-w-6xl mx-auto px-6 py-16 border-t border-slate-100 mt-20 text-center">
-        <p className="text-slate-400 text-xs font-black uppercase tracking-[0.4em]">Powered by Local AI • Llama-3 & Piper</p>
+        <p className="text-slate-400 text-xs font-black uppercase tracking-[0.4em]">Powered by Local AI • Phi-3.5-mini & Whisper</p>
       </footer>
     </div>
   );

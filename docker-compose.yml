@@ -6,58 +6,81 @@ services:
     volumes:
       - .:/app
       - /app/node_modules
-
     depends_on:
-      - local-ai
+      local-ai:
+        condition: service_healthy
     deploy:
       resources:
         limits:
           memory: 1G
         reservations:
           memory: 512M
+    environment:
+      - VITE_API_URL=/local-ai
+      - VITE_TTS_URL=/melo-tts
 
   local-ai:
     build:
       context: .
       dockerfile: Dockerfile.localai
     user: "1000:1000"
+    volumes:
+      - ./models:/models:cached
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8080/readyz" ]
-      interval: 1m
+      interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 60s
     ports:
       - "8080:8080"
     environment:
+      # Model loading
       - MODELS_PATH=/models
-      - DEBUG=true
+
+      # Threading (optimise for your CPU count - adjust if needed)
+      - OMP_NUM_THREADS=4
+      - OMP_WAIT_POLICY=PASSIVE
+      - MKL_NUM_THREADS=4
+
+      # Context and batch tuning for Phi-3.5-mini
+      - CONTEXT_SIZE=2048
+      - BATCH_SIZE=128
+      - THREADS=4
+
+      # Logging
+      - DEBUG=false
+
+      # CORS
       - CORS=true
       - CORS_ALLOW_ORIGINS=*
       - ALLOW_ORIGINS=*
-      - OMP_NUM_THREADS=4
-      - MKL_NUM_THREADS=4
-      - CONTEXT_SIZE=2048
-      - BATCH_SIZE=128
-    # Volume mount removed as models are baked into the image
     deploy:
       resources:
         limits:
-          memory: 4G
+          memory: 5G
         reservations:
-          memory: 3G
+          memory: 4G
 
   melo-tts:
     image: timhagel/melotts-api-server:latest
     ports:
       - "8081:8080"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/docs" ]
+      interval: 30s
+      timeout: 10s
+      retries: 2
+      start_period: 30s
     environment:
-      - DEBUG=true
+      - DEBUG=false
       - DEFAULT_SPEED=1.0
       - OMP_NUM_THREADS=2
       - MKL_NUM_THREADS=2
+      - CORS_ORIGINS=*
     deploy:
       resources:
         limits:
-          memory: 4G
+          memory: 6G
         reservations:
-          memory: 2G
+          memory: 4G
